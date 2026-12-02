@@ -3,12 +3,13 @@ import {createServer} from 'node:http';
 import type {IncomingMessage, Server, ServerResponse} from 'node:http';
 import {DeskError, fail, instant, key, object, staffRoles, choice, text} from './contracts.js';
 import type {Actor} from './contracts.js';
-import {candidatePlans, caseDetail, caseHistory, stationCalendar, stationInventory, workQueue} from './planning.js';
+import {candidatePlans, caseDetail, caseHistory, deskView, stationCalendar, stationInventory} from './planning.js';
 import {execute} from './station.js';
 import type {JournalStore} from './state.js';
 import {allocationWorklist, assetHistory, exceptionDesk, stationActivity} from './reporting.js';
 import {inventoryCapacity, previewSchedule} from './schedule.js';
 import {custodyDesk, receiptLookup} from './custody.js';
+import {noticeDesk} from './notices.js';
 
 interface StaffEntry {
   readonly hash: Buffer;
@@ -136,7 +137,10 @@ function singleParameter(url: URL, field: string): string | undefined {
 function getRoute(store: JournalStore, actor: Actor, url: URL, now: string): unknown {
   const view = store.read();
   if (url.pathname === '/desk') {
-    return {station: actor.station, asOf: now, sequence: view.sequence, items: workQueue(view, actor, now)};
+    return deskView(view, actor, now);
+  }
+  if (url.pathname === '/notices') {
+    return noticeDesk(view, actor, now);
   }
   if (url.pathname === '/stock') {
     return {station: actor.station, sequence: view.sequence, items: stationInventory(view, actor)};

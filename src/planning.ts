@@ -3,6 +3,7 @@ import {assertRole, fail} from './contracts.js';
 import {mismatch} from './station.js';
 import type {View} from './state.js';
 import {caseAt} from './state.js';
+import {restrictionCodes, supervisorNoticeTasks} from './notices.js';
 
 const natural = new Intl.Collator('en', {numeric: true});
 
@@ -180,6 +181,7 @@ const byRole: Readonly<Record<Actor['role'], readonly CaseRecord['status'][]>> =
   dispatch: ['fitting', 'on-loan'],
   stock: ['returning'],
   supervisor: ['open', 'assessed', 'reserved', 'fitting', 'on-loan', 'returning'],
+  regional: [],
 };
 
 export function workQueue(view: View, actor: Actor, at: string): WorkCard[] {
@@ -193,6 +195,16 @@ export function workQueue(view: View, actor: Actor, at: string): WorkCard[] {
       left.deadline.localeCompare(right.deadline) ||
       left.openedAt.localeCompare(right.openedAt) ||
       natural.compare(left.id, right.id));
+}
+
+export function deskView(view: View, actor: Actor, at: string) {
+  const result: Record<string, unknown> = {
+    station: actor.station, asOf: at, sequence: view.sequence, items: workQueue(view, actor, at),
+  };
+  if (actor.role === 'supervisor') {
+    result.noticeTasks = supervisorNoticeTasks(view, actor, at);
+  }
+  return result;
 }
 
 export function caseDetail(view: View, actor: Actor, id: string, at: string) {
@@ -223,6 +235,7 @@ export function stationInventory(view: View, actor: Actor) {
       features: item.features, inspectedAt: item.inspectedAt,
       availableSince: item.availableSince, caseId: item.caseId,
       withdrawal: item.withdrawal,
+      noticeRestrictions: restrictionCodes(item),
     }));
 }
 

@@ -8,6 +8,10 @@ import {assetAt, caseAt, JournalStore, slotAt} from './state.js';
 import type {Pending, View} from './state.js';
 import {correctCase, expire, withdrawAsset, clearWithdrawal, redirect, cancelFitting} from './exceptions.js';
 import {checkReceipt, custodyTime} from './custody.js';
+import {
+  acknowledgeNotice, hasNoticeRestriction,
+  openNotice, recordStocktake, releaseNoticeEntries, supplementNotice,
+} from './notices.js';
 
 export function audit(cx: CommandContext, action: string, metadata: EventMeta): Audit {
   return {action, actor: cx.actor.id, station: cx.actor.station, at: cx.now, metadata};
@@ -118,19 +122,43 @@ export function registerAsset(view: View, cx: CommandContext, row: JsonObject): 
   if ([...view.assets.values()].some(asset => asset.serial === serial)) {
     return fail('serial_exists', 'An asset with that serial is already registered');
   }
+  const registeredAt = cx.now;
+  const restrictions = [...view.notices.values()].flatMap(notice =>
+    notice.status === 'closed'
+      ? []
+      : notice.entries
+        .filter(entry => entry.serial === serial && !entry.releasedAt)
+        .map(entry => ({
+          noticeId: notice.id, noticeCode: notice.manufacturerCode,
+          serial: entry.serial, appliedAt: registeredAt,
+        })));
   const item: Asset = {
     id, serial, station: cx.actor.station, kind: equipmentKind(row),
     widthMm: integer(row, 'widthMm', 100, 1500),
     loadKg: integer(row, 'loadKg', 1, 500),
     features: keys(row, 'features').sort(),
-    version: 1, status: 'inspection',
+    version: 1,
+    // A device omitted from earlier stock work still enters every open notice scope.
+    status: restrictions.length ? 'maintenance' : 'inspection',
+    restrictions: restrictions.length ? restrictions : undefined,
+    availableSince: undefined,
   };
-  return done(cx, 'asset-registered', item, {assetId: id}, {kind: 'asset', value: item});
+  const changes: Change[] = [{kind: 'asset', value: item}];
+  const audits = [audit(cx, 'asset-registered', {assetId: id, reason: restrictions.map(entry => entry.noticeId).join(',') || undefined})];
+  if (restrictions.length) {
+    audits.push(audit(cx, 'notice-restriction-applied', {
+      assetId: id, serial, reason: restrictions.map(entry => entry.noticeCode).join(','),
+    }));
+  }
+  return {result: {id: item.id, version: item.version, status: item.status}, changes, audits};
 }
 
 export function inspect(view: View, cx: CommandContext, row: JsonObject): Pending {
   assertRole(cx.actor, 'stock');
   const item = assetVersion(view, cx, row);
+  if (hasNoticeRestriction(item)) {
+    return fail('asset_under_notice', 'A device under an active notice cannot pass a stock inspection');
+  }
   if (item.status !== 'inspection' || item.caseId || item.withdrawal) {
     return fail('asset_state', 'Use return clearance for an asset linked to an active loan');
   }
@@ -245,6 +273,9 @@ export function reserve(view: View, cx: CommandContext, row: JsonObject): Pendin
   if (issues.length) {
     return fail('equipment_mismatch', issues.join(', '), 422);
   }
+  if (hasNoticeRestriction(asset)) {
+    return fail('asset_under_notice', 'A device under an active notice cannot be reserved');
+  }
   if (asset.status !== 'available' || slot.status !== 'available') {
     return fail('unavailable', 'The equipment and appointment must both be free');
   }
@@ -320,8 +351,8 @@ export function handover(view: View, cx: CommandContext, row: JsonObject): Pendi
   requireCase(item, 'fitting');
   const {asset} = linked(view, cx, item);
   const serial = text(row, 'serial');
-  if (asset.withdrawal) {
-    return fail('withdrawn_asset', 'A withdrawn asset cannot be handed over');
+  if (asset.withdrawal || hasNoticeRestriction(asset)) {
+    return fail('withdrawn_asset', 'A device under an active notice cannot be handed over');
   }
   if (serial !== asset.serial || !item.fitting?.satisfactory) {
     return fail('handover_mismatch', 'The serial and satisfactory fitting must match the allocation');
@@ -376,9 +407,10 @@ export function clearReturn(view: View, cx: CommandContext, row: JsonObject): Pe
   return done(cx, 'return-cleared', revised, {caseId: item.id, assetId: asset.id},
     {kind: 'case', value: revised},
     {kind: 'asset', value: {
-      ...asset, version: asset.version + 1, status: passed && !asset.withdrawal ? 'available' : 'maintenance',
+      ...asset, version: asset.version + 1,
+      status: passed && !asset.withdrawal && !hasNoticeRestriction(asset) ? 'available' : 'maintenance',
       caseId: undefined, inspectedAt: cx.now, inspectionNote: note,
-      availableSince: passed && !asset.withdrawal ? cx.now : undefined,
+      availableSince: passed && !asset.withdrawal && !hasNoticeRestriction(asset) ? cx.now : undefined,
     }},
   );
 }
@@ -398,6 +430,7 @@ export const commands = {
   openCase, assess, registerAsset, inspect, sendToInspection, retire, addSlot, cancelSlot,
   reserve, release, fit, handover, acceptReturn, clearReturn, cancelCase,
   correctCase, expire, withdrawAsset, clearWithdrawal, redirect, cancelFitting,
+  openNotice, supplementNotice, releaseNoticeEntries, acknowledgeNotice, recordStocktake,
 };
 
 export type Command = keyof typeof commands;

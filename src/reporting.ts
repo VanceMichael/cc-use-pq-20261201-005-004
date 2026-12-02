@@ -2,6 +2,7 @@ import type {Actor, Asset, Audit, CaseRecord, EquipmentKind, Slot} from './contr
 import {assertRole, equipmentKinds, fail} from './contracts.js';
 import {candidatePlans} from './planning.js';
 import type {TraceEntry, View} from './state.js';
+import {activeRestrictions} from './notices.js';
 
 export interface Range {
   readonly from: string;
@@ -148,9 +149,9 @@ interface InspectionTask {
 }
 
 function inspectionTask(item: Asset): InspectionTask | undefined {
-  if (item.withdrawal) {
+  if (item.withdrawal || activeRestrictions(item).length) {
     return {id: item.id, serial: item.serial, caseId: item.caseId,
-      reason: item.caseId ? 'withdrawn-awaiting-return' : 'withdrawn-awaiting-clearance'};
+      reason: item.caseId ? 'notice-awaiting-return' : 'notice-awaiting-clearance'};
   }
   if (item.status === 'inspection') {
     return {id: item.id, serial: item.serial, caseId: item.caseId,

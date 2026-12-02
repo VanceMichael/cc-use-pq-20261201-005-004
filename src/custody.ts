@@ -1,6 +1,7 @@
 import type {Actor, CaseRecord} from './contracts.js';
 import {assertRole, fail, present} from './contracts.js';
 import type {View} from './state.js';
+import {restrictionCodes} from './notices.js';
 
 type ReceiptKind = 'handover' | 'returnReceipt';
 
@@ -19,6 +20,8 @@ interface CustodyItem {
   readonly recordedCondition?: string;
   readonly status: 'awaiting-return' | 'overdue' | 'awaiting-inspection';
   readonly withdrawalNotice?: string;
+  readonly noticeRestrictions: readonly string[];
+  readonly inRecovery: boolean;
 }
 
 export function custodyTime(at: string, after: string, operation: string): void {
@@ -81,6 +84,7 @@ export function custodyDesk(view: View, actor: Actor, at: string) {
     const asset = present(view.assets.get(present(item.hold, 'Allocation').assetId), 'Asset');
     const returned = item.returnReceipt;
     const status = returned ? 'awaiting-inspection' : handed.dueAt <= at ? 'overdue' : 'awaiting-return';
+    const noticeRestrictions = restrictionCodes(asset);
     items.push({
       caseId: item.id,
       caseVersion: item.version,
@@ -94,13 +98,16 @@ export function custodyDesk(view: View, actor: Actor, at: string) {
       recordedCondition: returned?.condition,
       status,
       withdrawalNotice: asset.withdrawal?.code,
+      noticeRestrictions,
+      inRecovery: noticeRestrictions.length > 0,
     });
   }
-  items.sort((left, right) => Number(Boolean(right.withdrawalNotice)) - Number(Boolean(left.withdrawalNotice)) ||
+  items.sort((left, right) => Number(right.inRecovery) - Number(left.inRecovery) ||
     left.dueAt.localeCompare(right.dueAt) || left.caseId.localeCompare(right.caseId));
   return {
     evaluatedAt: at, sequence: view.sequence, station: actor.station, items,
     knownOverdue: items.filter(item => item.status === 'overdue').length,
     awaitingInspection: items.filter(item => item.status === 'awaiting-inspection').length,
+    recoveryOutstanding: items.filter(item => item.inRecovery && !item.returnedAt).length,
   };
 }

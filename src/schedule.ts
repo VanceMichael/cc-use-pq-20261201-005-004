@@ -2,6 +2,7 @@ import type {Actor, Asset, CaseRecord, Slot} from './contracts.js';
 import {assertRole, fail} from './contracts.js';
 import type {View} from './state.js';
 import {mismatch} from './station.js';
+import {hasNoticeRestriction} from './notices.js';
 
 export interface AppointmentCandidate {
   readonly caseId: string;
@@ -85,7 +86,7 @@ export function previewSchedule(view: View, actor: Actor, at: string, limit: num
   const inputs = [...view.cases.values()].filter(item => item.station === station);
   const assessed = inputs.filter(item => item.status === 'assessed' && item.assessment).sort(caseOrder);
   const available = [...view.assets.values()]
-    .filter(item => item.station === station && item.status === 'available' && !item.withdrawal);
+    .filter(item => item.station === station && item.status === 'available' && !hasNoticeRestriction(item));
   const slots = [...view.slots.values()]
     .filter(item => item.station === station && item.status === 'available' && item.startsAt > at)
     .sort(slotOrder);
@@ -160,7 +161,7 @@ function byStage(asset: Asset, row: InventoryBand): void {
       row.inMaintenance += 1;
       break;
   }
-  if (asset.withdrawal) {
+  if (hasNoticeRestriction(asset)) {
     row.unavailableByNotice += 1;
   }
 }

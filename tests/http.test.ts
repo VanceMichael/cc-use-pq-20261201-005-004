@@ -24,6 +24,8 @@ async function api(t: TestContext) {
     {id: 'assessor', station: 'east', role: 'assessor', token: randomBytes(24).toString('hex')},
     {id: 'stock', station: 'east', role: 'stock', token: randomBytes(24).toString('hex')},
     {id: 'west', station: 'west', role: 'intake', token: randomBytes(24).toString('hex')},
+    {id: 'regional', station: 'region-desk', role: 'regional', token: randomBytes(24).toString('hex')},
+    {id: 'east-supervisor', station: 'east', role: 'supervisor', token: randomBytes(24).toString('hex')},
   ];
   const server = stationServer(store, new StaffAccounts(people), () => now);
   server.listen(0, '127.0.0.1');
@@ -136,4 +138,41 @@ test('malformed and oversized request bodies leave the journal untouched', async
   const untyped = await d.request('/commands/openCase', 'intake', {method: 'POST', body: '{}'});
   assert.equal(untyped.status, 415);
   assert.equal(d.view().sequence, before);
+});
+
+test('a regional batch notice restricts equipment at every station and stations only see their own scope', async t => {
+  const d = await api(t);
+  await d.expectOk('stock', 'registerAsset', {
+    id: 'walker-1', serial: 'batch-serial-1', kind: 'walker', widthMm: 500, loadKg: 100, features: [],
+  });
+  await d.expectOk('stock', 'inspect', {assetId: 'walker-1', assetVersion: 1, passed: true, note: 'Checked'});
+  const forbidden = await d.command('east-supervisor', 'openNotice', {
+    id: 'NB-9', notice: 'MFG-9', reason: 'Regional recall', serials: ['batch-serial-1'],
+  });
+  assert.equal(forbidden.status, 403);
+  const opened = await d.command('regional', 'openNotice', {
+    id: 'NB-9', notice: 'MFG-9', reason: 'Regional recall', serials: ['batch-serial-1', 'batch-serial-2'],
+  });
+  assert.equal(opened.status, 200);
+  assert.equal(d.view().assets.get('walker-1')?.status, 'maintenance');
+  const regionalDesk = await d.request('/notices', 'regional');
+  assert.equal(regionalDesk.status, 200);
+  const regionalBody = await regionalDesk.json() as {
+    scope: string;
+    unmatchedSerials: string[];
+    entries: {serial: string}[];
+  };
+  assert.equal(regionalBody.scope, 'regional');
+  assert.deepEqual(regionalBody.unmatchedSerials, ['batch-serial-2']);
+  assert.equal(regionalBody.entries.length, 2);
+  const stationDesk = await d.request('/notices', 'east-supervisor');
+  const stationBody = await stationDesk.json() as {scope: string; entries: {serial: string}[]};
+  assert.equal(stationBody.scope, 'east');
+  assert.deepEqual(stationBody.entries.map(entry => entry.serial), ['batch-serial-1']);
+  // The same notice id cannot be opened twice and retries return the original receipt.
+  const duplicate = await d.command('regional', 'openNotice', {
+    id: 'NB-9', notice: 'MFG-9', reason: 'Regional recall', serials: ['batch-serial-1', 'batch-serial-2'],
+  });
+  assert.equal(duplicate.status, 409);
+  assert.equal((await duplicate.json() as {error: string}).error, 'duplicate_id');
 });

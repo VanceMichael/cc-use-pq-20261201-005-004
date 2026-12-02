@@ -1,5 +1,5 @@
 export const equipmentKinds = ['walker', 'wheelchair', 'bathing-chair'] as const;
-export const staffRoles = ['intake', 'assessor', 'stock', 'dispatch', 'supervisor'] as const;
+export const staffRoles = ['intake', 'assessor', 'stock', 'dispatch', 'supervisor', 'regional'] as const;
 export type EquipmentKind = typeof equipmentKinds[number];
 export type StaffRole = typeof staffRoles[number];
 export type CaseStatus =
@@ -83,6 +83,73 @@ export interface Withdrawal {
   readonly requestedBy: string;
 }
 
+export interface NoticeRestriction {
+  readonly noticeId: string;
+  readonly noticeCode: string;
+  readonly serial: string;
+  readonly appliedAt: string;
+}
+
+export interface NoticeEntry {
+  readonly serial: string;
+  readonly addedIn: number;
+  readonly addedAt: string;
+  readonly releasedAt?: string;
+  readonly releasedBy?: string;
+}
+
+export interface NoticeSupplement {
+  readonly id: string;
+  readonly seq: number;
+  readonly at: string;
+  readonly by: string;
+  readonly serials: readonly string[];
+  readonly note: string;
+}
+
+export interface BatchNotice {
+  readonly id: string;
+  readonly manufacturerCode: string;
+  readonly version: number;
+  readonly status: 'active' | 'closed';
+  readonly openedAt: string;
+  readonly openedBy: string;
+  readonly reason: string;
+  readonly supplements: readonly NoticeSupplement[];
+  readonly entries: readonly NoticeEntry[];
+}
+
+export type StocktakeDisposition =
+  | 'isolated-in-station'
+  | 'awaiting-delivery'
+  | 'with-family'
+  | 'returned-awaiting-check';
+
+export interface StocktakeFinding {
+  readonly serial: string;
+  readonly disposition: StocktakeDisposition;
+  readonly at: string;
+  readonly by: string;
+  readonly supplementSeq: number;
+  readonly note: string;
+}
+
+export interface NoticeAck {
+  readonly at: string;
+  readonly by: string;
+  readonly supplementSeq: number;
+  readonly coveredSerials: readonly string[];
+  readonly note: string;
+}
+
+export interface StationNoticeStatus {
+  readonly id: string;
+  readonly noticeId: string;
+  readonly station: string;
+  readonly acks: readonly NoticeAck[];
+  readonly findings: readonly StocktakeFinding[];
+}
+
 export interface CaseRecord {
   readonly id: string;
   readonly applicant: Applicant;
@@ -96,6 +163,7 @@ export interface CaseRecord {
   readonly assessment?: Assessment;
   readonly hold?: Hold;
   readonly fitting?: Fitting;
+  readonly priorFittings?: readonly Fitting[];
   readonly handover?: Handover;
   readonly returnReceipt?: ReturnReceipt;
   readonly closedAt?: string;
@@ -117,6 +185,7 @@ export interface Asset {
   readonly inspectionNote?: string;
   readonly availableSince?: string;
   readonly withdrawal?: Withdrawal;
+  readonly restrictions?: readonly NoticeRestriction[];
 }
 
 export interface Slot {
@@ -135,6 +204,8 @@ export interface EventMeta {
   readonly caseId?: string;
   readonly assetId?: string;
   readonly slotId?: string;
+  readonly noticeId?: string;
+  readonly serial?: string;
   readonly reason?: string;
 }
 
@@ -149,7 +220,9 @@ export interface Audit {
 export type Change =
   | {readonly kind: 'case'; readonly value: CaseRecord}
   | {readonly kind: 'asset'; readonly value: Asset}
-  | {readonly kind: 'slot'; readonly value: Slot};
+  | {readonly kind: 'slot'; readonly value: Slot}
+  | {readonly kind: 'notice'; readonly value: BatchNotice}
+  | {readonly kind: 'stationNotice'; readonly value: StationNoticeStatus};
 
 export interface ChangeSet {
   readonly changes: readonly Change[];

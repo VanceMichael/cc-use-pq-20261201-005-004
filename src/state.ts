@@ -1,7 +1,7 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
-import type {Actor, Asset, Audit, CaseRecord, ChangeSet, Result, Slot} from './contracts.js';
+import type {Actor, Asset, Audit, BatchNotice, CaseRecord, ChangeSet, Result, Slot, StationNoticeStatus} from './contracts.js';
 import {DeskError, fail, present} from './contracts.js';
 
 export interface View {
@@ -9,6 +9,8 @@ export interface View {
   readonly cases: ReadonlyMap<string, CaseRecord>;
   readonly assets: ReadonlyMap<string, Asset>;
   readonly slots: ReadonlyMap<string, Slot>;
+  readonly notices: ReadonlyMap<string, BatchNotice>;
+  readonly stationNotices: ReadonlyMap<string, StationNoticeStatus>;
   readonly audits: readonly TraceEntry[];
 }
 
@@ -66,7 +68,10 @@ function receiptKey(actor: Actor, key: string): string {
 }
 
 function empty(): View {
-  return {sequence: 0, cases: new Map(), assets: new Map(), slots: new Map(), audits: []};
+  return {
+    sequence: 0, cases: new Map(), assets: new Map(), slots: new Map(),
+    notices: new Map(), stationNotices: new Map(), audits: [],
+  };
 }
 
 function advanced<T extends {id: string; version: number}>(
@@ -140,6 +145,8 @@ function apply(view: View, entry: Commit): View {
   const cases = new Map(view.cases);
   const assets = new Map(view.assets);
   const slots = new Map(view.slots);
+  const notices = new Map(view.notices);
+  const stationNotices = new Map(view.stationNotices);
   for (const change of entry.changes) {
     switch (change.kind) {
       case 'case':
@@ -151,12 +158,18 @@ function apply(view: View, entry: Commit): View {
       case 'slot':
         advanced(slots, change.value);
         break;
+      case 'notice':
+        advanced(notices, change.value);
+        break;
+      case 'stationNotice':
+        stationNotices.set(change.value.id, change.value);
+        break;
       default:
         throw new Error('Unsupported journal record type');
     }
   }
   const audits = [...view.audits, ...entry.audits.map(audit => ({...audit, sequence: entry.sequence}))];
-  const next = {sequence: entry.sequence, cases, assets, slots, audits};
+  const next = {sequence: entry.sequence, cases, assets, slots, notices, stationNotices, audits};
   validateLinks(next);
   return next;
 }
